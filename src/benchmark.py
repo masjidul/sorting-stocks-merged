@@ -1,10 +1,7 @@
-# benchmark.py
 import time
 import statistics as stats
 import csv
-from typing import List, Iterable, Union
 from pathlib import Path
-import pandas as pd
 
 try:
     from .preprocess import build_arrays
@@ -20,17 +17,17 @@ ALGORITHMS = {
 }
 
 def _time_once(func, data, reverse=False):
+    import time
     start = time.perf_counter()
-    _ = func(data, reverse=reverse)
+    func(data, reverse=reverse)
     return time.perf_counter() - start
 
 def median_time(func, data, repeats=5, reverse=False):
-    times = [_time_once(func, data, reverse=reverse) for _ in range(repeats)]
-    return stats.median(times)
+    import statistics as stats
+    return stats.median([_time_once(func, data, reverse) for _ in range(repeats)])
 
-def run_benchmarks(paths: Iterable[Union[str, Path]],
-                   sizes: List[int], out_csv: str, repeats: int = 5):
-    df, closes, vols, comps = build_arrays(paths)
+def run_benchmarks(csv_file, sizes, out_csv):
+    df, closes, vols, comps = build_arrays([csv_file])
 
     datasets = [
         ("Close", closes, False),
@@ -39,42 +36,40 @@ def run_benchmarks(paths: Iterable[Union[str, Path]],
     ]
 
     rows = []
+
     for attr_name, data, reverse in datasets:
         for n in sizes:
             subset = data[:n]
+
             for algo_name, algo_fn in ALGORITHMS.items():
-                # Skip Bubble on huge N to keep runtime reasonable
+
                 if algo_name == "bubble" and n > 10000:
                     continue
-                t = median_time(algo_fn, subset, repeats=repeats, reverse=reverse)
+
+                t = median_time(algo_fn, subset, repeats=5, reverse=reverse)
+
+                print(f"{algo_name:6} | {attr_name:7} | n={n:6} | {t:.6f}s")
+
                 rows.append({
                     "algo": algo_name,
                     "attribute": attr_name,
                     "n": n,
-                    "repeats": repeats,
+                    "repeats": 5,
                     "seconds": t
                 })
-                print(f"{algo_name:6s} | {attr_name:7s} | n={n:6d} | {t:.6f}s")
 
-    # Save results
-    fieldnames = ["algo", "attribute", "n", "repeats", "seconds"]
     Path(out_csv).parent.mkdir(parents=True, exist_ok=True)
     with open(out_csv, "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=fieldnames)
-        w.writeheader()
-        w.writerows(rows)
-
-    print(f"\nSaved results to: {out_csv}")
+        writer = csv.DictWriter(f, fieldnames=["algo","attribute","n","repeats","seconds"])
+        writer.writeheader()
+        writer.writerows(rows)
 
 if __name__ == "__main__":
-    BASE = Path(__file__).resolve().parents[1]     # project root
-    data_dir = BASE / "data"
-    csvs = sorted(data_dir.glob("*.csv"))
-    if not csvs:
-        raise FileNotFoundError(f"No CSVs found in {data_dir}")
+    BASE = Path(__file__).resolve().parents[1]
+    csv_file = BASE / "data" / "merged.csv.csv"
 
     out_csv = BASE / "results" / "tables" / "sort_benchmarks.csv"
-    sizes = [1000, 2500, 5000, 10000, 20000, 50000]
+    sizes = [1000, 2500, 5000, 10000, 20000]
 
-    print(f"Running benchmarks on {len(csvs)} CSV file(s)...\n")
-    run_benchmarks(csvs, sizes, str(out_csv), repeats=5)
+    run_benchmarks(csv_file, sizes, out_csv)
+    print("Benchmark complete:", out_csv)

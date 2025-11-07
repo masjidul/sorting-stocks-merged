@@ -1,4 +1,3 @@
-# app.py
 from pathlib import Path
 from collections import defaultdict, deque
 import sys
@@ -6,14 +5,14 @@ import sys
 import streamlit as st
 import pandas as pd
 
-# ---- Make project root and src/ importable (so load_data.py & sorts.py are found) ----
-ROOT = Path(__file__).resolve().parents[1]     # .../UPDT-SORTING-STOCKS
+# ---- Import path setup ----
+ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 for p in (ROOT, SRC):
     sp = str(p)
     if sp not in sys.path:
         sys.path.insert(0, sp)
-# -------------------------------------------------------------------------------------
+# ----------------------------
 
 from load_data import load_stocks
 from sorts import bubble_sort, merge_sort, quick_sort
@@ -28,74 +27,53 @@ def main():
     st.set_page_config(page_title="Stock Sorting Demo", layout="wide")
     st.title("Sorting Algorithms on Stock Data")
 
-    # Folder + glob => drop in 20+ CSVs and you're done
-    csv_dir = st.text_input("Folder containing CSV files", "data/")
-    pattern = st.text_input("Filename pattern (glob)", "*.csv")
+    # ✅ LOAD ONLY merged.csv.csv
+    csv_path = ROOT / "data" / "merged.csv.csv"
+    st.caption(f"Using merged dataset: {csv_path.name}")
 
-    paths = sorted(Path(csv_dir).glob(pattern))
-    st.caption(f"Found {len(paths)} CSV file(s) matching {pattern!r} in {Path(csv_dir).resolve()}")
-    if not paths:
-        st.stop()
-
-    # Load all files (supports multi-company rows)
     try:
-        df = load_stocks(paths)
+        df = load_stocks([csv_path])
     except Exception as e:
-        st.error(f"Failed to load data: {e}")
+        st.error(f"Failed to load merged CSV: {e}")
         st.stop()
 
-    # Guards for expected columns
-    needed_any = {"Company", "Close", "Volume"}
-    missing = [c for c in needed_any if c not in df.columns]
-    if missing:
-        st.error(
-            "Missing required columns after loading: "
-            + ", ".join(missing)
-            + "\n\nColumns found: "
-            + ", ".join(map(str, df.columns.tolist()))
-        )
-        st.stop()
+    # ✅ Validate columns
+    needed_cols = ["Company", "Close", "Volume"]
+    for col in needed_cols:
+        if col not in df.columns:
+            st.error(f"Missing required column: {col}")
+            st.stop()
 
-    st.write(f"Loaded **{len(df):,}** rows from **{len(paths)}** file(s).")
+    st.write(f"Loaded **{len(df):,}** rows from merged dataset.")
+
     with st.expander("Preview first 20 rows"):
         st.dataframe(df.head(20), use_container_width=True)
 
-    with st.expander("What companies did we load?"):
-        unique_count = int(df["Company"].astype(str).nunique())
-        st.write(f"**{unique_count}** companies detected")
+    with st.expander("Companies detected"):
+        st.write(f"{df['Company'].nunique()} companies")
         st.dataframe(
-            df["Company"]
-            .astype(str)
-            .value_counts()
-            .rename_axis("Company")
-            .reset_index(name="Rows")
-            .head(200),
+            df["Company"].value_counts().rename_axis("Company").reset_index(name="Rows"),
             use_container_width=True,
         )
 
-    # Controls
-    algo_name = st.selectbox("Choose algorithm", list(ALGORITHMS.keys()))
+    # ✅ Controls
+    algo_name = st.selectbox("Algorithm", list(ALGORITHMS.keys()))
     attr = st.selectbox("Attribute", ["Close", "Volume", "Company"])
     order = st.selectbox("Order", ["Ascending", "Descending"])
-    reverse = (order == "Descending")
+    reverse = order == "Descending"
 
-    n_default = min(2000, len(df))
-    n = st.slider("Input size (n)", 100, min(50000, len(df)), n_default, 100)
+    n = st.slider("Input size", 100, min(50000, len(df)), min(2000, len(df)), 100)
 
-    # Dynamic company filter (populated from all files)
-    all_companies = sorted(df["Company"].astype(str).unique().tolist())
-    company_choice = st.selectbox("Company filter", ["All"] + all_companies)
+    companies = sorted(df["Company"].unique())
+    selected_company = st.selectbox("Company filter", ["All"] + companies)
 
-    topk = st.slider("Show top K rows of the sorted result", 10, 200, 50, 10)
+    topk = st.slider("Show Top K rows", 10, 200, 50, 10)
 
-    # Filter & clamp to n rows
-    df2 = df if company_choice == "All" else df[df["Company"] == company_choice].copy()
-    if df2.empty:
-        st.warning("No rows after filtering; adjust your filters.")
-        st.stop()
-    df2 = df2.head(min(n, len(df2)))
+    # ✅ apply company filter
+    df2 = df if selected_company == "All" else df[df["Company"] == selected_company]
+    df2 = df2.head(n)
 
-    # Build sort keys
+    # ✅ build sort keys
     if attr == "Company":
         key_vals = df2[attr].astype(str).tolist()
     elif attr == "Volume":
@@ -105,11 +83,10 @@ def main():
 
     idxs = list(range(len(df2)))
 
-    # Sort
     algo_fn = ALGORITHMS[algo_name]
     sorted_keys = algo_fn(key_vals, reverse=reverse)
 
-    # Stable mapping keys -> original rows
+    from collections import defaultdict, deque
     buckets = defaultdict(deque)
     for k, i in zip(key_vals, idxs):
         buckets[k].append(i)
@@ -121,14 +98,8 @@ def main():
 
     df_sorted = df2.iloc[ordered_indices].head(topk)
 
-    # Show
-    st.subheader("Sorted preview")
+    st.subheader("Sorted Preview")
     st.dataframe(df_sorted, use_container_width=True)
-
-    st.caption(
-        "Tip: Drop multi-company CSVs (Ticker/Symbol/Company) or many single-company CSVs into the folder. "
-        "The dynamic Company filter will pick them up automatically."
-    )
 
 if __name__ == "__main__":
     main()
